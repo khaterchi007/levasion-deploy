@@ -1,0 +1,43 @@
+# Stack de production L'Évasion : Caddy (HTTPS automatique) + site client + API
+#   docker compose pull && docker compose up -d
+name: levasion
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+  web:
+    image: ghcr.io/${GHCR_OWNER}/levasion-web:${WEB_TAG:-latest}
+    restart: unless-stopped
+
+  api:
+    image: ghcr.io/${GHCR_OWNER}/levasion-api:${API_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET}
+      TABLE_SIGNING_SECRET: ${TABLE_SIGNING_SECRET}
+      MAX_TABLES: ${MAX_TABLES:-30}
+      GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS}
+      ADMIN_EMAILS: ${ADMIN_EMAILS}
+    volumes:
+      - api_data:/data
+
+volumes:
+  caddy_data:
+  caddy_config:
+  api_data:

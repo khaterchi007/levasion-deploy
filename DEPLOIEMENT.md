@@ -1,0 +1,254 @@
+# Procédure de déploiement — L'Évasion
+
+Comptez environ 2 h la première fois. Les étapes sont dans l'ordre.
+
+**Ce qu'il vous faut :**
+
+- un compte GitHub (dépôts publics, c'est suffisant) ;
+- le nom de domaine `levasion-bar.com` (accès à sa zone DNS) ;
+- un petit serveur Linux (VPS 1 vCPU / 1–2 Go RAM, ~5 €/mois : OVH, Hetzner, Scaleway…) ;
+- un compte Google Cloud (gratuit) pour le SSO ;
+- un compte expo.dev (gratuit) pour construire l'app tablette ;
+- une tablette Android (ou un iPad + compte Apple Developer à 99 €/an).
+
+---
+
+## 1. Publier les dépôts sur GitHub
+
+Créez 4 dépôts **vides** sur GitHub (sans README) : `levasion-api`, `levasion-web`, `levasion-tablet`, `levasion-deploy`.
+Puis, pour chacun (remplacez `MON_COMPTE`) :
+
+```bash
+cd levasion-api            # puis levasion-web, levasion-tablet, levasion-deploy
+git add -A
+git commit -m "Initialisation"
+git remote add origin git@github.com:MON_COMPTE/levasion-api.git
+git push -u origin main
+```
+
+> 🔒 Les dépôts étant **publics**, ne commitez jamais de `.env` ni de clés (les `.gitignore` sont déjà en place).
+> Les ID clients OAuth Google ne sont pas des secrets ; `JWT_SECRET` et `TABLE_SIGNING_SECRET` le sont.
+
+Dès le push, GitHub Actions construit les images :
+
+- `ghcr.io/MON_COMPTE/levasion-api:latest`
+- `ghcr.io/MON_COMPTE/levasion-web:latest`
+
+(onglet **Actions** de chaque dépôt — tests compris pour l'API).
+
+### Rendre les images publiques
+
+Une nouvelle image GHCR est **privée par défaut**, même si le dépôt est public.
+Pour chaque image : profil GitHub → **Packages** → `levasion-api` → **Package settings** →
+*Change visibility* → **Public**. Idem pour `levasion-web`.
+
+> Alternative si vous préférez garder les images privées : sur le serveur,
+> `echo <PAT> | docker login ghcr.io -u MON_COMPTE --password-stdin` avec un *Personal Access Token*
+> (classic) ayant uniquement le scope `read:packages`.
+
+---
+
+## 2. Google Cloud : SSO des serveurs
+
+1. <https://console.cloud.google.com> → créer un projet « levasion ».
+2. **APIs & Services → OAuth consent screen** (« Google Auth Platform ») :
+   type **External**, nom « L'Évasion Staff », email de support.
+   Dans *Audience*, laissez en mode **Testing** et ajoutez comme *test users* les comptes Gmail des serveurs
+   (jusqu'à 100 comptes, aucune validation Google nécessaire).
+3. **Credentials → Create credentials → OAuth client ID**, créer :
+   - un client **Web application** (nom « levasion-api ») → notez son *Client ID* : c'est le
+     `GOOGLE_WEB_CLIENT_ID` de l'app et il va dans `GOOGLE_CLIENT_IDS` de l'API ;
+   - un client **Android** : package `com.levasionbar.staff`, empreinte **SHA-1** = celle donnée par
+     `eas credentials` (étape 6) ;
+   - *(iPad seulement)* un client **iOS** : bundle ID `com.levasionbar.staff` → ajoutez aussi son ID à
+     `GOOGLE_CLIENT_IDS` et dans `eas.json` (`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`).
+
+Qui peut se connecter est décidé par **`ADMIN_EMAILS`** côté serveur (liste blanche).
+Pour retirer un serveur : enlevez son email de `ADMIN_EMAILS` puis `docker compose up -d`.
+
+---
+
+## 3. Le serveur (VPS)
+
+Sur un Ubuntu/Debian récent :
+
+```bash
+# Docker
+curl -fsSL https://get.docker.com | sh
+sudo adduser --disabled-password deploy && sudo usermod -aG docker deploy
+
+# Pare-feu : SSH + web uniquement
+sudo ufw allow OpenSSH && sudo ufw allow 80 && sudo ufw allow 443 && sudo ufw enable
+```
+
+### DNS
+
+Chez votre registrar, zone `levasion-bar.com` :
+
+| Type | Nom | Valeur |
+|---|---|---|
+| A | `@` | IP du VPS |
+| A | `www` | IP du VPS |
+| AAAA | `@` / `www` | IPv6 du VPS (si disponible) |
+
+Vérifiez : `dig +short levasion-bar.com` doit renvoyer l'IP du serveur **avant** de lancer Caddy
+(sinon le certificat HTTPS ne peut pas être obtenu).
+
+### Configuration
+
+```bash
+sudo -iu deploy
+git clone https://github.com/MON_COMPTE/levasion-deploy.git levasion
+cd levasion
+cp .env.example .env
+sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')|" .env
+sed -i "s|^TABLE_SIGNING_SECRET=.*|TABLE_SIGNING_SECRET=$(openssl rand -base64 32 | tr -d '\n')|" .env
+nano .env       # GHCR_OWNER (en minuscules), ACME_EMAIL, MAX_TABLES, GOOGLE_CLIENT_IDS, ADMIN_EMAILS
+chmod 600 .env
+```
+
+> ⚠️ **Sauvegardez `.env`** (gestionnaire de mots de passe). Si `TABLE_SIGNING_SECRET` est perdu ou changé,
+> tous les QR codes imprimés deviennent invalides.
+
+### Démarrage
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs -f caddy     # attendre "certificate obtained successfully"
+curl https://levasion-bar.com/api/health     # {"ok":true}
+```
+
+Ouvrez <https://levasion-bar.com> : le menu s'affiche (en lecture seule, sans QR code).
+
+---
+
+## 4. Le menu
+
+Au premier démarrage, l'API charge le menu d'exemple (`levasion-api/data/menu.seed.json`).
+**Avant le premier démarrage en production**, adaptez ce fichier (noms, descriptions, prix en centimes),
+poussez : l'image est reconstruite. Si la base existe déjà, repartez d'une base vide :
+
+```bash
+docker compose down && docker volume rm levasion_api_data && docker compose up -d
+```
+
+Ensuite, au quotidien, la tablette (onglet **Menu**) permet de marquer un article **épuisé / disponible**.
+Les prix et nouveaux articles se modifient via l'API admin (`PATCH /api/admin/menu/items/:id`,
+`POST /api/admin/menu/items`), cf. README de `levasion-api`.
+
+---
+
+## 5. Les QR codes des tables
+
+Sur le serveur (le script lit `TABLE_SIGNING_SECRET`, `DOMAIN` et `MAX_TABLES` dans `.env`) :
+
+```bash
+cd ~/levasion/scripts
+docker run --rm -v "$PWD/..":/d -w /d/scripts -u "$(id -u)" -e HOME=/tmp node:24-alpine \
+  sh -c "npm ci --silent && node generate-qr.mjs"
+```
+
+Résultat dans `~/levasion/qrcodes/` : `table-01.png/svg`, … et **`planche.html`** (2 cartes par ligne, prête
+à imprimer en A4). Récupérez le dossier :
+
+```bash
+scp -r deploy@IP_DU_VPS:levasion/qrcodes .
+```
+
+Chaque QR ouvre `https://levasion-bar.com/t/<table>?k=<clé>`. La clé empêche un client de commander pour une
+autre table en modifiant simplement le numéro dans l'adresse.
+
+Testez **avant d'imprimer** : scannez un QR → le badge « Table N » s'affiche en haut, le bouton « + »
+est présent sur les articles.
+
+---
+
+## 6. L'application tablette
+
+Sur votre poste (Node.js 24 installé) :
+
+```bash
+cd levasion-tablet
+npm install
+# 1. Renseigner dans eas.json → build.base.env :
+#    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID = ID du client OAuth "Web" (étape 2)
+#    (EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID pour iPad)
+npx eas-cli login
+npx eas-cli init                                   # lie le projet à expo.dev
+npx eas-cli build -p android --profile preview     # 1er build : accepter la génération du keystore
+npx eas-cli credentials -p android                 # copier "SHA1 Fingerprint"
+```
+
+→ Reportez ce SHA-1 dans le client OAuth **Android** de Google Cloud (étape 2).
+Commitez/poussez `eas.json` et `app.config.ts` modifiés.
+
+**Installation** : sur la tablette, ouvrez le lien de l'APK fourni à la fin du build (page du build sur
+expo.dev, ou QR code affiché), autorisez l'installation depuis des sources inconnues.
+
+**Builds suivants via GitHub** : créez un *Access token* sur expo.dev et ajoutez-le dans le dépôt
+`levasion-tablet` : *Settings → Secrets and variables → Actions* → `EXPO_TOKEN`.
+Puis *Actions → « Build tablette (EAS) » → Run workflow*.
+
+**Réglages conseillés sur la tablette** : volume des notifications au maximum, désactiver l'optimisation de
+batterie pour l'app, la laisser au premier plan pendant le service (l'écran reste allumé automatiquement),
+tablette branchée sur secteur.
+
+---
+
+## 7. Déploiements suivants
+
+Une modification du site ou de l'API :
+
+1. `git push` sur `main` → GitHub Actions publie une nouvelle image `latest` (+ `sha-xxxxxxx`).
+2. Mise à jour du serveur, au choix :
+   - **à la main** : `cd ~/levasion && docker compose pull && docker compose up -d`
+   - **depuis GitHub** : dépôt `levasion-deploy` → *Actions → « Déployer sur le serveur » → Run workflow*.
+     Secrets à créer une fois dans ce dépôt :
+
+     | Secret | Valeur |
+     |---|---|
+     | `SSH_HOST` | IP du VPS |
+     | `SSH_USER` | `deploy` |
+     | `SSH_PRIVATE_KEY` | clé privée dédiée (`ssh-keygen -t ed25519 -f deploy_key`), la publique dans `~deploy/.ssh/authorized_keys` |
+     | `SSH_KNOWN_HOSTS` | sortie de `ssh-keyscan -H IP_DU_VPS` |
+
+**Revenir en arrière** : relancer le workflow (ou `API_TAG=sha-abc1234 docker compose up -d`) avec le tag de
+la version précédente (visible dans *Packages* sur GitHub).
+
+**Versions** : `git tag v1.1.0 && git push --tags` publie aussi l'image `1.1.0`.
+
+---
+
+## 8. Sauvegarde
+
+Toutes les données (menu + historique des commandes) sont dans le volume `levasion_api_data`
+(fichier SQLite). Sauvegarde quotidienne, par exemple via `crontab -e` de l'utilisateur `deploy` :
+
+```cron
+30 4 * * * docker run --rm -v levasion_api_data:/data -v $HOME/backups:/b alpine sh -c 'cp /data/levasion.db /b/levasion-$(date +\%F).db && find /b -name "*.db" -mtime +30 -delete'
+```
+
+Pensez à copier aussi `~/levasion/.env` et `~/backups` hors du serveur.
+
+---
+
+## Dépannage
+
+| Symptôme | Cause probable |
+|---|---|
+| Caddy n'obtient pas de certificat | DNS pas encore propagé, ou ports 80/443 fermés |
+| `docker compose pull` → *denied* | images encore privées (§1) ou `GHCR_OWNER` pas en minuscules |
+| Le client voit « QR code n'est pas valide » | `TABLE_SIGNING_SECRET` différent de celui utilisé pour générer les QR, ou numéro > `MAX_TABLES` |
+| Tablette : `DEVELOPER_ERROR` à la connexion | SHA-1 du keystore EAS absent du client OAuth Android, ou mauvais package |
+| Tablette : « xxx n'est pas autorisé » | email absent de `ADMIN_EMAILS` (puis `docker compose up -d`) |
+| Tablette : « Jeton Google invalide » | `GOOGLE_CLIENT_IDS` ne contient pas l'ID du client **Web** utilisé dans `eas.json` |
+| Point rouge « Reconnexion… » sur la tablette | Wi-Fi du bar coupé ou serveur arrêté ; les commandes sont rechargées à la reconnexion |
+| Logs | `docker compose logs -f api` |
+
+## Évolutions possibles
+
+- Notifications push (FCM/APNs) quand l'app tablette est en arrière-plan.
+- Écran d'administration du menu (prix, photos) dans l'app ou une page web admin.
+- Paiement en ligne (Stripe) depuis le site client.
+- Appel serveur / demande d'addition depuis le téléphone.

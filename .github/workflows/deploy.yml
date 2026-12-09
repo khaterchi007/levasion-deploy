@@ -1,0 +1,47 @@
+name: Déployer sur le serveur
+
+# Lancement manuel (onglet Actions). Met à jour les images et redémarre la stack sur le VPS.
+# Secrets requis (Settings > Secrets and variables > Actions) :
+#   SSH_HOST         IP ou nom du serveur
+#   SSH_USER         utilisateur (ex: deploy)
+#   SSH_PRIVATE_KEY  clé privée autorisée sur le serveur (~/.ssh/authorized_keys)
+#   SSH_KNOWN_HOSTS  sortie de : ssh-keyscan -H <SSH_HOST>
+on:
+  workflow_dispatch:
+    inputs:
+      api_tag:
+        description: Tag de l'image API (latest, sha-xxxxxxx, 1.2.0…)
+        default: latest
+      web_tag:
+        description: Tag de l'image web
+        default: latest
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Préparer SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          echo "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Copier la configuration (compose + Caddyfile)
+        run: |
+          scp -i ~/.ssh/id_deploy docker-compose.yml Caddyfile \
+            "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:~/levasion/"
+
+      - name: Mettre à jour et redémarrer
+        env:
+          API_TAG: ${{ inputs.api_tag }}
+          WEB_TAG: ${{ inputs.web_tag }}
+        run: |
+          ssh -i ~/.ssh/id_deploy "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
+            "cd ~/levasion && API_TAG='${API_TAG}' WEB_TAG='${WEB_TAG}' docker compose pull && API_TAG='${API_TAG}' WEB_TAG='${WEB_TAG}' docker compose up -d --remove-orphans && docker image prune -f"
+
+      - name: Vérifier
+        run: curl -fsS --retry 5 --retry-delay 5 "https://${{ vars.DOMAIN || 'levasion-bar.com' }}/api/health"

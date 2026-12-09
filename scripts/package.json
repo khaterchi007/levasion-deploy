@@ -1,0 +1,11 @@
+{
+  "name": "levasion-qr",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "qr": "node generate-qr.mjs"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
