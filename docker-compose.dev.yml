@@ -1,0 +1,127 @@
+# Environnement de DÉVELOPPEMENT local : API + site client + app tablette (aperçu web)
+# Rechargement automatique du code, aucune image à construire.
+#
+#   ./dev.sh up          (démarre tout, en arrière-plan : ./dev.sh up -d)
+#   ./dev.sh logs -f api
+#   ./dev.sh down        (arrête ; ./dev.sh down -v efface aussi la base et les node_modules)
+#
+# Prérequis : les dépôts clonés côte à côte :
+#   yalla/levasion-api  yalla/levasion-web  yalla/levasion-tablet  yalla/levasion-deploy
+#
+#   http://localhost:5173/t/5   site client (table 5)
+#   http://localhost:8081       app tablette (aperçu web, bouton « Connexion de développement »)
+#   http://localhost:3000/api   API
+#
+# Test sur une vraie tablette avec la VRAIE connexion Google (APK "development") :
+#   copier .env.dev.example en .env.dev, le remplir (IP du PC, ID client Web Google, votre Gmail),
+#   puis ./dev.sh up -d   → remplacer "localhost" par l'IP du PC dans les adresses ci-dessus.
+name: levasion-dev
+
+x-dev-user: &dev-user
+  user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+
+x-common-env: &common-env
+  HOME: /tmp
+  JWT_SECRET: dev-secret-dev-secret-dev-secret-dev-secret
+  NPM_CONFIG_UPDATE_NOTIFIER: "false"
+
+services:
+  # Une seule fois au démarrage : donne les volumes node_modules / data à votre utilisateur
+  prepare:
+    image: alpine:3.22
+    command: chown -R ${DEV_UID:-1000}:${DEV_GID:-1000} /nm-api /nm-web /nm-tablet /data
+    volumes:
+      - api_node_modules:/nm-api
+      - web_node_modules:/nm-web
+      - tablet_node_modules:/nm-tablet
+      - api_data:/data
+
+  api:
+    <<: *dev-user
+    image: node:24-alpine
+    working_dir: /app
+    # nodemon en mode polling : les notifications de fichiers ne traversent pas toujours les dossiers montés
+    command: sh -c "npm ci --no-audit --no-fund && node node_modules/nodemon/bin/nodemon.js --legacy-watch --watch src --watch data src/server.js"
+    environment:
+      <<: *common-env
+      PORT: 3000
+      DATABASE_PATH: /data/levasion-dev.db
+      TABLE_SIGNING_SECRET: dev-table-secret-0001
+      ALLOW_UNSIGNED_TABLES: "1"        # n'importe quel /t/<n> fonctionne sans clé ?k=
+      MAX_TABLES: 30
+      # Vrai SSO : ID client Web Google + votre Gmail (fichier .env.dev). dev@example.com reste admin
+      # pour la connexion de développement de l'aperçu web.
+      GOOGLE_CLIENT_IDS: ${GOOGLE_WEB_CLIENT_ID:-dev.apps.googleusercontent.com}
+      ADMIN_EMAILS: dev@example.com,${ADMIN_EMAIL:-}
+      # Origines autorisées à appeler l'API directement depuis le navigateur : site (5173) et tablette (8081)
+      CORS_ORIGINS: http://localhost:5173,http://localhost:8081,http://${LAN_IP:-localhost}:5173,http://${LAN_IP:-localhost}:8081
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../levasion-api:/app
+      - api_node_modules:/app/node_modules
+      - api_data:/data
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 60s
+
+  web:
+    <<: *dev-user
+    image: node:24-alpine
+    working_dir: /app
+    command: sh -c "npm ci --no-audit --no-fund && node node_modules/vite/bin/vite.js --host 0.0.0.0"
+    environment:
+      <<: *common-env
+      # URL de l'API utilisée PAR LE NAVIGATEUR (donc localhost, pas "api:3000").
+      # Mettre "" pour repasser par le proxy de Vite (/api → API_PROXY_TARGET).
+      VITE_API_URL: http://${LAN_IP:-localhost}:3000
+      API_PROXY_TARGET: http://api:3000
+      VITE_USE_POLLING: "1"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ../levasion-web:/app
+      - web_node_modules:/app/node_modules
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+
+  tablet:
+    <<: *dev-user
+    image: node:24-slim
+    working_dir: /app
+    command: sh /dev-scripts/tablet-start.sh
+    environment:
+      <<: *common-env
+      DEV_ADMIN_EMAIL: dev@example.com
+      EXPO_PUBLIC_API_URL: http://${LAN_IP:-localhost}:3000   # appelé par le navigateur / la tablette
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      # Adresse que Metro annonce à l'APK "development" sur la tablette
+      REACT_NATIVE_PACKAGER_HOSTNAME: ${LAN_IP:-localhost}
+      EXPO_NO_TELEMETRY: "1"
+    ports:
+      - "8081:8081"
+    volumes:
+      - ../levasion-tablet:/app
+      - tablet_node_modules:/app/node_modules
+      - ./dev:/dev-scripts:ro
+    tty: true
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+
+volumes:
+  api_node_modules:
+  web_node_modules:
+  tablet_node_modules:
+  api_data:

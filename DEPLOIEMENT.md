@@ -63,8 +63,16 @@ Pour chaque image : profil GitHub → **Packages** → `levasion-api` → **Pack
    - *(iPad seulement)* un client **iOS** : bundle ID `com.levasionbar.staff` → ajoutez aussi son ID à
      `GOOGLE_CLIENT_IDS` et dans `eas.json` (`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`).
 
-Qui peut se connecter est décidé par **`ADMIN_EMAILS`** côté serveur (liste blanche).
-Pour retirer un serveur : enlevez son email de `ADMIN_EMAILS` puis `docker compose up -d`.
+Qui peut se connecter est décidé par l'API (table `users`) :
+
+- **`ADMIN_EMAILS`** (fichier `.env`) : le ou les **administrateurs principaux** — toujours admin, impossibles à
+  supprimer depuis l'app (vous ne pouvez pas vous enfermer dehors) ;
+- tous les autres comptes se gèrent sur la tablette, onglet **Back-office → Équipe** : ajouter un email avec le rôle
+  **serveur** (commandes + disponibilités) ou **administrateur** (en plus : back-office), promouvoir, retirer.
+  Effet immédiat, sans redémarrage.
+
+> N'oubliez pas d'ajouter aussi ces comptes comme *test users* de l'écran de consentement Google tant que
+> l'application OAuth est en mode *Testing*.
 
 ---
 
@@ -133,9 +141,12 @@ poussez : l'image est reconstruite. Si la base existe déjà, repartez d'une bas
 docker compose down && docker volume rm levasion_api_data && docker compose up -d
 ```
 
-Ensuite, au quotidien, la tablette (onglet **Menu**) permet de marquer un article **épuisé / disponible**.
-Les prix et nouveaux articles se modifient via l'API admin (`PATCH /api/admin/menu/items/:id`,
-`POST /api/admin/menu/items`), cf. README de `levasion-api`.
+Ensuite, tout se fait depuis la tablette :
+
+- onglet **Disponibilités** (tous les serveurs) : marquer un article **épuisé / disponible** ;
+- onglet **Back-office → Carte** (administrateurs uniquement) : créer, renommer, supprimer des catégories ;
+  créer, modifier (nom, description, prix) et supprimer des articles. Les clients voient le changement au
+  prochain chargement du menu ; les commandes déjà passées gardent leur prix.
 
 ---
 
@@ -222,8 +233,11 @@ la version précédente (visible dans *Packages* sur GitHub).
 
 ## 8. Sauvegarde
 
-Toutes les données (menu + historique des commandes) sont dans le volume `levasion_api_data`
-(fichier SQLite). Sauvegarde quotidienne, par exemple via `crontab -e` de l'utilisateur `deploy` :
+Toutes les données (menu, équipe, commandes du jour) sont dans le volume `levasion_api_data`
+(fichier SQLite). Les commandes ne sont pas conservées : l'API supprime les commandes **payées
+à 00:30** et **toutes les commandes à 06:00** (heure de Paris, réglable via `PURGE_PAID_AT`,
+`PURGE_ALL_AT`, `PURGE_TIMEZONE` dans `.env`, ou `PURGE_ENABLED=0` pour désactiver).
+La sauvegarde de 4:30 ci-dessous contient donc encore les commandes non payées de la nuit. Sauvegarde quotidienne, par exemple via `crontab -e` de l'utilisateur `deploy` :
 
 ```cron
 30 4 * * * docker run --rm -v levasion_api_data:/data -v $HOME/backups:/b alpine sh -c 'cp /data/levasion.db /b/levasion-$(date +\%F).db && find /b -name "*.db" -mtime +30 -delete'
@@ -241,7 +255,7 @@ Pensez à copier aussi `~/levasion/.env` et `~/backups` hors du serveur.
 | `docker compose pull` → *denied* | images encore privées (§1) ou `GHCR_OWNER` pas en minuscules |
 | Le client voit « QR code n'est pas valide » | `TABLE_SIGNING_SECRET` différent de celui utilisé pour générer les QR, ou numéro > `MAX_TABLES` |
 | Tablette : `DEVELOPER_ERROR` à la connexion | SHA-1 du keystore EAS absent du client OAuth Android, ou mauvais package |
-| Tablette : « xxx n'est pas autorisé » | email absent de `ADMIN_EMAILS` (puis `docker compose up -d`) |
+| Tablette : « xxx n'est pas autorisé » | email absent de l'équipe : l'ajouter dans Back-office → Équipe (ou dans `ADMIN_EMAILS`) |
 | Tablette : « Jeton Google invalide » | `GOOGLE_CLIENT_IDS` ne contient pas l'ID du client **Web** utilisé dans `eas.json` |
 | Point rouge « Reconnexion… » sur la tablette | Wi-Fi du bar coupé ou serveur arrêté ; les commandes sont rechargées à la reconnexion |
 | Logs | `docker compose logs -f api` |
@@ -249,6 +263,6 @@ Pensez à copier aussi `~/levasion/.env` et `~/backups` hors du serveur.
 ## Évolutions possibles
 
 - Notifications push (FCM/APNs) quand l'app tablette est en arrière-plan.
-- Écran d'administration du menu (prix, photos) dans l'app ou une page web admin.
+- Photos des articles dans le back-office.
 - Paiement en ligne (Stripe) depuis le site client.
 - Appel serveur / demande d'addition depuis le téléphone.

@@ -24,6 +24,10 @@ services:
   web:
     image: ghcr.io/${GHCR_OWNER}/levasion-web:${WEB_TAG:-latest}
     restart: unless-stopped
+    environment:
+      # Vide (défaut) : le site appelle /api sur son propre domaine, routé par Caddy.
+      # Renseigné (ex: https://api.levasion-bar.com) : le site appelle l'API directement à cette URL.
+      API_URL: ${WEB_API_URL:-}
 
   api:
     image: ghcr.io/${GHCR_OWNER}/levasion-api:${API_TAG:-latest}
@@ -34,6 +38,13 @@ services:
       MAX_TABLES: ${MAX_TABLES:-30}
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS}
       ADMIN_EMAILS: ${ADMIN_EMAILS}
+      # À renseigner seulement si WEB_API_URL pointe vers un autre domaine que le site
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      # Purge automatique des commandes, heure de Paris (voir DEPLOIEMENT.md § Purge)
+      PURGE_PAID_AT: ${PURGE_PAID_AT:-00:30}
+      PURGE_ALL_AT: ${PURGE_ALL_AT:-06:00}
+      PURGE_TIMEZONE: ${PURGE_TIMEZONE:-Europe/Paris}
+      PURGE_ENABLED: ${PURGE_ENABLED:-1}
     volumes:
       - api_data:/data
 
