@@ -110,13 +110,12 @@ git clone https://github.com/MON_COMPTE/levasion-deploy.git levasion
 cd levasion
 cp .env.example .env
 sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')|" .env
-sed -i "s|^TABLE_SIGNING_SECRET=.*|TABLE_SIGNING_SECRET=$(openssl rand -base64 32 | tr -d '\n')|" .env
 nano .env       # GHCR_OWNER (en minuscules), ACME_EMAIL, MAX_TABLES, GOOGLE_CLIENT_IDS, ADMIN_EMAILS
 chmod 600 .env
 ```
 
-> ⚠️ **Sauvegardez `.env`** (gestionnaire de mots de passe). Si `TABLE_SIGNING_SECRET` est perdu ou changé,
-> tous les QR codes imprimés deviennent invalides.
+> ⚠️ **Sauvegardez `.env`** (gestionnaire de mots de passe). `JWT_SECRET` est le seul secret indispensable ;
+> `TABLE_SIGNING_SECRET` ne sert qu'à reprendre des QR codes imprimés avant la version 2 (voir § 5).
 
 ### Démarrage
 
@@ -150,28 +149,28 @@ Ensuite, tout se fait depuis la tablette :
 
 ---
 
-## 5. Les QR codes des tables
+## 5. Les tables et leurs QR codes
 
-Sur le serveur (le script lit `TABLE_SIGNING_SECRET`, `DOMAIN` et `MAX_TABLES` dans `.env`) :
+**Tout se fait depuis la tablette**, avec un compte administrateur : onglet **Back-office → Tables**.
+Aucune commande à taper sur le serveur.
 
-```bash
-cd ~/levasion/scripts
-docker run --rm -v "$PWD/..":/d -w /d/scripts -u "$(id -u)" -e HOME=/tmp node:24-alpine \
-  sh -c "npm ci --silent && node generate-qr.mjs"
-```
+| Besoin | Dans la tablette |
+|---|---|
+| Imprimer les QR codes | **Imprimer tous les QR codes** (ou **Imprimer** sur une table) : une page s'ouvre dans le navigateur, bouton **Imprimer / PDF**. **Envoyer le lien** (mail, WhatsApp…) pour imprimer depuis un ordinateur ; le lien expire au bout d'une heure. |
+| Ajouter / retirer des tables | **Modifier le nombre** : les nouvelles tables reçoivent leur QR code (proposé à l'impression), les tables existantes gardent le leur. Les tables sont numérotées de 1 à N. |
+| Un QR code perdu, abîmé, ou utilisé à distance | **Nouveau QR code** sur la table : l'ancien ne fonctionne plus, les autres tables ne changent pas. |
+| Tout réinitialiser (QR photographiés et abusés…) | **Tout remplacer** : plus aucun QR imprimé ne fonctionne, il faut tous les réimprimer. |
 
-Résultat dans `~/levasion/qrcodes/` : `table-01.png/svg`, … et **`planche.html`** (2 cartes par ligne, prête
-à imprimer en A4). Récupérez le dossier :
+Imprimez en **taille réelle (100 %)**, pas « ajuster à la page ». Testez **avant de découper** : scannez un QR →
+le badge « Table N » s'affiche en haut et le bouton « + » est présent sur les articles.
 
-```bash
-scp -r deploy@IP_DU_VPS:levasion/qrcodes .
-```
+Chaque QR ouvre `https://levasion-bar.com/t/<table>?k=<clé>`. La clé, aléatoire et propre à chaque table, empêche
+de commander pour une autre table en changeant le numéro dans l'adresse. Les clés sont **dans la base de données**
+(volume `api_data`) : elle fait partie de la sauvegarde (§ 8).
 
-Chaque QR ouvre `https://levasion-bar.com/t/<table>?k=<clé>`. La clé empêche un client de commander pour une
-autre table en modifiant simplement le numéro dans l'adresse.
-
-Testez **avant d'imprimer** : scannez un QR → le badge « Table N » s'affiche en haut, le bouton « + »
-est présent sur les articles.
+> Reprise d'une installation existante : au premier démarrage de cette version, l'API crée les tables
+> 1..`MAX_TABLES` avec les clés calculées depuis `TABLE_SIGNING_SECRET`. **Les QR codes déjà imprimés restent
+> donc valables** ; laissez `TABLE_SIGNING_SECRET` dans `.env` (il ne sert plus qu'à cela).
 
 ---
 
@@ -255,7 +254,7 @@ Pensez à copier aussi `~/levasion/.env` et `~/backups` hors du serveur.
 |---|---|
 | Caddy n'obtient pas de certificat | DNS pas encore propagé, ou ports 80/443 fermés |
 | `docker compose pull` → *denied* | images encore privées (§1) ou `GHCR_OWNER` pas en minuscules |
-| Le client voit « QR code n'est pas valide » | `TABLE_SIGNING_SECRET` différent de celui utilisé pour générer les QR, ou numéro > `MAX_TABLES` |
+| Le client voit « QR code n'est pas valide » | QR code remplacé depuis la tablette (réimprimer celui de la table : Back-office → Tables → Imprimer), ou table retirée (numéro supérieur au nombre de tables) |
 | Tablette : `DEVELOPER_ERROR` à la connexion | SHA-1 du keystore EAS absent du client OAuth Android, ou mauvais package |
 | Tablette : « xxx n'est pas autorisé » | email absent de l'équipe : l'ajouter dans Back-office → Équipe (ou dans `ADMIN_EMAILS`) |
 | Tablette : « Jeton Google invalide » | `GOOGLE_CLIENT_IDS` ne contient pas l'ID du client **Web** de la variable EAS `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` |

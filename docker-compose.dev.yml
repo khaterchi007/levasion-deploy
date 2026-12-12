@@ -47,8 +47,9 @@ services:
       PORT: 3000
       DATABASE_PATH: /data/levasion-dev.db
       TABLE_SIGNING_SECRET: dev-table-secret-0001
-      ALLOW_UNSIGNED_TABLES: "1"        # n'importe quel /t/<n> fonctionne sans clé ?k=
+      ALLOW_UNSIGNED_TABLES: "1"        # n'importe quelle table existante /t/<n> fonctionne sans clé ?k=
       MAX_TABLES: 30
+      PUBLIC_URL: http://${LAN_IP:-localhost}:5173   # adresse du site dans les QR codes (planche d'impression)
       # Vrai SSO : ID client Web Google + votre Gmail (fichier .env.dev). dev@example.com reste admin
       # pour la connexion de développement de l'aperçu web.
       GOOGLE_CLIENT_IDS: ${GOOGLE_WEB_CLIENT_ID:-dev.apps.googleusercontent.com}

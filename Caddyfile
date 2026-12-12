@@ -2,8 +2,8 @@
 	email {$ACME_EMAIL}
 }
 
-# www -> domaine principal
-www.{$DOMAIN} {
+# www (et app, ancien sous-domaine de test) -> domaine principal
+www.{$DOMAIN}, app.{$DOMAIN} {
 	redir https://{$DOMAIN}{uri} permanent
 }
 

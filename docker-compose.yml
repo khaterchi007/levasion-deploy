@@ -34,7 +34,11 @@ services:
     restart: unless-stopped
     environment:
       JWT_SECRET: ${JWT_SECRET}
-      TABLE_SIGNING_SECRET: ${TABLE_SIGNING_SECRET}
+      # Adresse du site dans les QR codes des tables
+      PUBLIC_URL: https://${DOMAIN}
+      # Premier démarrage uniquement : tables 1..MAX_TABLES avec les clés des QR codes déjà imprimés.
+      # Ensuite les tables et leurs QR codes se gèrent dans la tablette (Back-office → Tables).
+      TABLE_SIGNING_SECRET: ${TABLE_SIGNING_SECRET:-}
       MAX_TABLES: ${MAX_TABLES:-30}
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS}
       ADMIN_EMAILS: ${ADMIN_EMAILS}
