@@ -61,7 +61,7 @@ Pour chaque image : profil GitHub → **Packages** → `levasion-api` → **Pack
    - un client **Android** : package `com.levasionbar.staff`, empreinte **SHA-1** = celle donnée par
      `eas credentials` (étape 6) ;
    - *(iPad seulement)* un client **iOS** : bundle ID `com.levasionbar.staff` → ajoutez aussi son ID à
-     `GOOGLE_CLIENT_IDS` et dans `eas.json` (`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`).
+     `GOOGLE_CLIENT_IDS` et créez la variable EAS `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` (étape 6).
 
 Qui peut se connecter est décidé par l'API (table `users`) :
 
@@ -182,17 +182,19 @@ Sur votre poste (Node.js 24 installé) :
 ```bash
 cd levasion-tablet
 npm install
-# 1. Renseigner dans eas.json → build.base.env :
-#    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID = ID du client OAuth "Web" (étape 2)
-#    (EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID pour iPad)
 npx eas-cli login
 npx eas-cli init                                   # lie le projet à expo.dev
+# ID du client OAuth "Web" (étape 2) → variable EAS, lue par les builds (PC ou GitHub Actions)
+npx eas-cli env:create --name EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID --value "<id>.apps.googleusercontent.com" \
+  --environment development --environment preview --environment production --visibility plaintext
+npm run env:pull                                   # copie locale dans .env.local (non commitée)
 npx eas-cli build -p android --profile preview     # 1er build : accepter la génération du keystore
 npx eas-cli credentials -p android                 # copier "SHA1 Fingerprint"
 ```
 
 → Reportez ce SHA-1 dans le client OAuth **Android** de Google Cloud (étape 2).
-Commitez/poussez `eas.json` et `app.config.ts` modifiés.
+Commitez/poussez `app.config.ts` s'il a été modifié par `eas init`.
+Détails des variables : [README de levasion-tablet](https://github.com/khaterchi007/levasion-tablet#configuration).
 
 **Installation** : sur la tablette, ouvrez le lien de l'APK fourni à la fin du build (page du build sur
 expo.dev, ou QR code affiché), autorisez l'installation depuis des sources inconnues.
@@ -256,7 +258,7 @@ Pensez à copier aussi `~/levasion/.env` et `~/backups` hors du serveur.
 | Le client voit « QR code n'est pas valide » | `TABLE_SIGNING_SECRET` différent de celui utilisé pour générer les QR, ou numéro > `MAX_TABLES` |
 | Tablette : `DEVELOPER_ERROR` à la connexion | SHA-1 du keystore EAS absent du client OAuth Android, ou mauvais package |
 | Tablette : « xxx n'est pas autorisé » | email absent de l'équipe : l'ajouter dans Back-office → Équipe (ou dans `ADMIN_EMAILS`) |
-| Tablette : « Jeton Google invalide » | `GOOGLE_CLIENT_IDS` ne contient pas l'ID du client **Web** utilisé dans `eas.json` |
+| Tablette : « Jeton Google invalide » | `GOOGLE_CLIENT_IDS` ne contient pas l'ID du client **Web** de la variable EAS `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` |
 | Point rouge « Reconnexion… » sur la tablette | Wi-Fi du bar coupé ou serveur arrêté ; les commandes sont rechargées à la reconnexion |
 | Logs | `docker compose logs -f api` |
 
